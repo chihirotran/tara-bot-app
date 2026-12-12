@@ -200,17 +200,29 @@ const QUICK_DAYS = [7, 14, 21, 30, 45, 60];
 const RANGE_CHIPS = [30, 60, 90, 180];
 const MAX_RANGE = 180;
 
-// ── Đọc cấu hình từ #hash (bot nhét vào khi gửi nút) ────────────────
-function decodeHash() {
+// ── Đọc cấu hình bot gửi kèm nút ⚙️ ──────────────────────────────────
+// Bot đặt cấu hình ở ?c=... (Telegram tự chèn dữ liệu riêng vào #hash nên không dùng hash).
+function decodeB64(b) {
   try {
-    let b = location.hash.slice(1).replace(/-/g, "+").replace(/_/g, "/");
-    if (!b) return null;
+    b = b.replace(/-/g, "+").replace(/_/g, "/");
     b += "=".repeat((4 - b.length % 4) % 4);
     const bytes = Uint8Array.from(atob(b), c => c.charCodeAt(0));
     return JSON.parse(new TextDecoder().decode(bytes));
   } catch (e) { return null; }
 }
-const init = decodeHash() || { w: [], q: 250, cap: 8 };
+function readConfig() {
+  const q = new URLSearchParams(location.search).get("c");
+  if (q) { const v = decodeB64(q); if (v) return v; }
+  // dự phòng: link cũ dạng #<base64>, có thể bị Telegram nối thêm "&tgWebApp..."
+  for (const part of location.hash.slice(1).split("&")) {
+    if (!part || part.startsWith("tgWebApp")) continue;
+    const v = decodeB64(part.replace(/^c=/, ""));
+    if (v && Array.isArray(v.w)) return v;
+  }
+  return null;
+}
+const loaded = readConfig();
+const init = loaded || { w: [], q: 250, cap: 8 };
 let watches = JSON.parse(JSON.stringify(init.w || []));
 const quota = init.q || 250, cap = init.cap || 8;
 const original = JSON.stringify(watches);
@@ -440,7 +452,8 @@ $("saveWatch").onclick = () => {
 // ── Lưu: gửi dữ liệu về bot ─────────────────────────────────────────
 function isDirty() { return JSON.stringify(watches) !== original || $("scanAfter").checked; }
 function updateSaveButton() {
-  const dirty = isDirty() && !draft;
+  // Không đọc được danh sách hiện tại → không cho lưu, tránh ghi đè mất danh sách cũ
+  const dirty = isDirty() && !draft && !!loaded;
   $("dirty").classList.toggle("hidden", JSON.stringify(watches) === original);
   if (inTelegram) {
     tg.MainButton.setParams({ text: "💾 Lưu & gửi cho bot", is_visible: dirty });
@@ -451,6 +464,7 @@ function updateSaveButton() {
 }
 $("scanAfter").onchange = updateSaveButton;
 function submit() {
+  if (!loaded) { alert("Không đọc được danh sách hiện tại — gõ /menu trong chat để lấy nút mới rồi thử lại."); return; }
   const payload = JSON.stringify({ watches, scan: $("scanAfter").checked });
   if (inTelegram) {
     tg.MainButton.showProgress();
@@ -466,6 +480,9 @@ if (inTelegram) {
   $("fallbackSave").onclick = submit;
 }
 renderList();
+if (!loaded) {
+  $("watches").innerHTML = `<div class="card empty">⚠️ Không đọc được danh sách hiện tại.<br>Gõ <b>/menu</b> trong chat để bot gửi lại nút ⚙️ Cài đặt mới.</div>`;
+}
 </script>
 </body>
 </html>
