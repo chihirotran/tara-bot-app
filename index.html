@@ -82,7 +82,7 @@
 <body>
 <main>
   <h1>✈️ Săn vé rẻ</h1>
-  <p class="sub">Bot sẽ báo Telegram khi giá vé ≤ mức bạn đặt. Giá = 1 vé một chiều, 1 người lớn, đã gồm thuế phí.</p>
+  <p class="sub">Bot báo Telegram khi giá vé ≤ mức bạn đặt. Giá cho 1 người lớn, đã gồm thuế phí (khứ hồi = tổng 2 chiều).</p>
 
   <!-- Danh sách -->
   <div id="listView">
@@ -132,7 +132,18 @@
         <div class="note">Bot tự tìm ngày rẻ nhất tới từng nơi trong vài tháng tới · 1 lượt/ngày.</div>
       </div>
 
-      <label class="f">Báo khi giá ≤</label>
+      <label class="f">Loại vé</label>
+      <div class="seg" id="tripSeg">
+        <button data-trip="ow">➡️ Một chiều</button>
+        <button data-trip="rt">⇄ Khứ hồi</button>
+      </div>
+      <div id="stayFields" class="hidden">
+        <label class="f">Ở lại bao lâu</label>
+        <div class="chips" id="stayChips"></div>
+        <div class="note" id="stayNote"></div>
+      </div>
+
+      <label class="f" id="priceLabel">Báo khi giá ≤</label>
       <div class="price-input"><input type="text" inputmode="numeric" id="price" placeholder="VD: 1.000.000"><span>đ</span></div>
       <div class="chips" id="priceChips" style="margin-top:8px"></div>
 
@@ -198,6 +209,13 @@ const THU = ["CN","T2","T3","T4","T5","T6","T7"];
 const PRICE_CHIPS = [500000, 800000, 1000000, 1500000, 2000000, 3000000, 5000000];
 const QUICK_DAYS = [7, 14, 21, 30, 45, 60];
 const RANGE_CHIPS = [30, 60, 90, 180];
+const STAY_CHIPS = [2, 3, 4, 5, 7, 10, 14];
+const EXPLORE_STAY = [[3, "Cuối tuần"], [7, "~1 tuần"], [14, "~2 tuần"]];
+const exploreDur = n => n <= 3 ? 3 : n <= 10 ? 7 : 14;
+const rtText = w => !w.round_trip ? "" : w.type === "explore"
+  ? ` · ⇄ khứ hồi ${EXPLORE_STAY.find(x => x[0] === exploreDur(w.stay_days || 3))[1].toLowerCase()}`
+  : ` · ⇄ khứ hồi ${w.stay_days || 3} ngày`;
+const rtOf = d => d.round_trip ? { round_trip: true, stay_days: d.stay_days || 3 } : {};
 const MAX_RANGE = 180;
 
 // ── Đọc cấu hình bot gửi kèm nút ⚙️ ──────────────────────────────────
@@ -264,10 +282,10 @@ function renderList() {
     el.className = "card watch";
     const isEx = w.type === "explore", isRange = w.type === "range";
     const title = isEx ? `${label(w.from)} → đi đâu cũng được` : `${label(w.from)} → ${label(w.to)}`;
-    const meta = isEx
+    const meta = (isEx
       ? `${SCOPE[w.scope] || "mọi nơi"}${w.max_stops === 0 ? " · bay thẳng" : ""} · tự tìm ngày rẻ`
       : isRange ? `ngày rẻ nhất trong ${rangeText(w)}`
-      : (watchDates(w).map(fmtDay).join(", ") || "<span class='warn'>chưa có ngày bay</span>");
+      : (watchDates(w).map(fmtDay).join(", ") || "<span class='warn'>chưa có ngày bay</span>")) + rtText(w);
     el.innerHTML = `
       <div class="icon">${isEx ? "🌏" : isRange ? "📆" : "🛫"}</div>
       <div class="body">
@@ -353,17 +371,37 @@ function closeForm() {
   draft = null; tg?.BackButton?.hide(); renderList();
 }
 function setType(t) {
-  if (t === "explore") draft = { type: "explore", from: draft.from, scope: draft.scope || "domestic", max_price: draft.max_price };
-  else draft = { type: "range", from: draft.from, to: draft.to || (draft.from === "SGN" ? "HAN" : "SGN"), max_price: draft.max_price, range_days: 60 };
+  const rt = rtOf(draft);
+  if (t === "explore") draft = { type: "explore", from: draft.from, scope: draft.scope || "domestic", max_price: draft.max_price, ...rt };
+  else draft = { type: "range", from: draft.from, to: draft.to || (draft.from === "SGN" ? "HAN" : "SGN"), max_price: draft.max_price, range_days: 60, ...rt };
   fillSelect($("from"), draft.from); fillSelect($("to"), draft.to || "SGN"); fillSelect($("exFrom"), draft.from);
   syncForm();
 }
 function setDateMode(m) {
-  const base = { from: draft.from, to: draft.to, max_price: draft.max_price };
+  const base = { from: draft.from, to: draft.to, max_price: draft.max_price, ...rtOf(draft) };
   draft = m === "range" ? { type: "range", ...base, range_days: 60 } : { ...base, days_ahead: [14, 30] };
   syncForm();
 }
+function syncTrip() {
+  const isEx = draft.type === "explore", rt = !!draft.round_trip;
+  document.querySelectorAll("#tripSeg button").forEach(b => b.classList.toggle("on", b.dataset.trip === (rt ? "rt" : "ow")));
+  $("stayFields").classList.toggle("hidden", !rt);
+  $("priceLabel").textContent = rt ? "Báo khi tổng giá khứ hồi (2 chiều) ≤" : "Báo khi giá một chiều ≤";
+  const box = $("stayChips"); box.innerHTML = "";
+  const opts = isEx ? EXPLORE_STAY : STAY_CHIPS.map(n => [n, `${n} ngày`]);
+  const cur = isEx ? exploreDur(draft.stay_days || 3) : (draft.stay_days || 3);
+  opts.forEach(([n, text]) => {
+    const c = document.createElement("button");
+    c.className = "chip" + (n === cur ? " on" : ""); c.textContent = text;
+    c.onclick = () => { draft.stay_days = n; syncForm(); haptic(); };
+    box.appendChild(c);
+  });
+  $("stayNote").textContent = !rt ? "" : isEx
+    ? "Google tự chọn ngày đi/về rẻ nhất cho từng nơi."
+    : `Ngày về = ngày đi + ${draft.stay_days || 3} ngày.`;
+}
 function syncForm() {
+  syncTrip();
   const isEx = draft.type === "explore", isRange = draft.type === "range";
   document.querySelectorAll("#dateModeSeg button").forEach(b => b.classList.toggle("on", b.dataset.mode === (isRange ? "range" : "dates")));
   $("rangeFields").classList.toggle("hidden", !isRange);
@@ -372,7 +410,7 @@ function syncForm() {
   if (isRange) {
     $("rangeStart").value = draft.range_start || "";
     $("rangeEnd").value = draft.range_end || "";
-    $("rangeInfo").textContent = draft.range_days ? `Từ ngày mai đến ${fmtDay(iso(addDays(today(), draft.range_days)))} — tự lùi theo ngày`
+    $("rangeInfo").textContent = draft.range_days ? `Từ ${draft.round_trip ? "ngày kia" : "ngày mai"} đến ${fmtDay(iso(addDays(today(), draft.range_days)))} — tự lùi theo ngày`
       : (draft.range_start && draft.range_end ? `${daysBetween(draft.range_start, draft.range_end) + 1} ngày` : "");
   }
   document.querySelectorAll("#typeSeg button").forEach(b => b.classList.toggle("on", b.dataset.type === (isEx ? "explore" : "route")));
@@ -394,6 +432,11 @@ function syncForm() {
   });
 }
 document.querySelectorAll("#typeSeg button").forEach(b => b.onclick = () => { setType(b.dataset.type); haptic(); });
+document.querySelectorAll("#tripSeg button").forEach(b => b.onclick = () => {
+  if (b.dataset.trip === "rt") { draft.round_trip = true; draft.stay_days = draft.stay_days || 3; }
+  else { delete draft.round_trip; delete draft.stay_days; }
+  syncForm(); haptic();
+});
 document.querySelectorAll("#dateModeSeg button").forEach(b => b.onclick = () => { setDateMode(b.dataset.mode); haptic(); });
 const onRangeInput = () => {
   delete draft.range_days;
