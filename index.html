@@ -211,11 +211,17 @@ const QUICK_DAYS = [7, 14, 21, 30, 45, 60];
 const RANGE_CHIPS = [30, 60, 90, 180];
 const STAY_CHIPS = [2, 3, 4, 5, 7, 10, 14];
 const EXPLORE_STAY = [[3, "Cuối tuần"], [7, "~1 tuần"], [14, "~2 tuần"]];
-const exploreDur = n => n <= 3 ? 3 : n <= 10 ? 7 : 14;
+const exploreDur = n => n <= 4 ? 3 : n <= 10 ? 7 : 14;
+const staysOf = w => {
+  if (!w.round_trip) return [];
+  const a = w.stay_days || 3, b = Math.max(a, w.stay_max || a);
+  return Array.from({ length: Math.min(b - a + 1, 7) }, (_, i) => a + i);
+};
+const stayText = w => { const st = staysOf(w); return st.length === 1 ? `${st[0]} ngày` : `${st[0]}–${st[st.length - 1]} ngày`; };
 const rtText = w => !w.round_trip ? "" : w.type === "explore"
-  ? ` · ⇄ khứ hồi ${EXPLORE_STAY.find(x => x[0] === exploreDur(w.stay_days || 3))[1].toLowerCase()}`
-  : ` · ⇄ khứ hồi ${w.stay_days || 3} ngày`;
-const rtOf = d => d.round_trip ? { round_trip: true, stay_days: d.stay_days || 3 } : {};
+  ? ` · ⇄ khứ hồi ${[...new Set(staysOf(w).map(exploreDur))].map(d => EXPLORE_STAY.find(x => x[0] === d)[1].toLowerCase()).join(" / ")}`
+  : ` · ⇄ khứ hồi ${stayText(w)}`;
+const rtOf = d => d.round_trip ? { round_trip: true, stay_days: d.stay_days || 3, ...(d.stay_max ? { stay_max: d.stay_max } : {}) } : {};
 const MAX_RANGE = 180;
 
 // ── Đọc cấu hình bot gửi kèm nút ⚙️ ──────────────────────────────────
@@ -266,7 +272,12 @@ function watchDates(w) {
   }
   return [...out].sort();
 }
-const reqOf = w => (w.type === "explore" || w.type === "range") ? 1 : watchDates(w).length;
+const reqOf = w => {
+  const st = staysOf(w);
+  if (w.type === "explore") return st.length ? new Set(st.map(exploreDur)).size : 1;
+  if (w.type === "range") return Math.max(st.length, 1);
+  return watchDates(w).length * Math.max(st.length, 1);
+};
 const dm = s => `${s.slice(8, 10)}/${s.slice(5, 7)}`;
 const rangeText = w => w.range_days ? `${w.range_days} ngày tới` : (w.range_start && w.range_end ? `${dm(w.range_start)} – ${dm(w.range_end)}` : "chưa chọn");
 const daysBetween = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 864e5);
@@ -388,17 +399,34 @@ function syncTrip() {
   $("stayFields").classList.toggle("hidden", !rt);
   $("priceLabel").textContent = rt ? "Báo khi tổng giá khứ hồi (2 chiều) ≤" : "Báo khi giá một chiều ≤";
   const box = $("stayChips"); box.innerHTML = "";
-  const opts = isEx ? EXPLORE_STAY : STAY_CHIPS.map(n => [n, `${n} ngày`]);
-  const cur = isEx ? exploreDur(draft.stay_days || 3) : (draft.stay_days || 3);
-  opts.forEach(([n, text]) => {
-    const c = document.createElement("button");
-    c.className = "chip" + (n === cur ? " on" : ""); c.textContent = text;
-    c.onclick = () => { draft.stay_days = n; syncForm(); haptic(); };
-    box.appendChild(c);
-  });
-  $("stayNote").textContent = !rt ? "" : isEx
-    ? "Google tự chọn ngày đi/về rẻ nhất cho từng nơi."
-    : `Ngày về = ngày đi + ${draft.stay_days || 3} ngày.`;
+  const lo = draft.stay_days || 3, hi = Math.max(lo, draft.stay_max || lo);
+  if (isEx) {
+    const cur = exploreDur(lo);
+    EXPLORE_STAY.forEach(([n, text]) => {
+      const c = document.createElement("button");
+      c.className = "chip" + (n === cur ? " on" : ""); c.textContent = text;
+      c.onclick = () => { draft.stay_days = n; delete draft.stay_max; syncForm(); haptic(); };
+      box.appendChild(c);
+    });
+  } else {
+    STAY_CHIPS.forEach(n => {
+      const c = document.createElement("button");
+      c.className = "chip" + (n >= lo && n <= hi ? " on" : ""); c.textContent = `${n} ngày`;
+      c.onclick = () => {
+        // Đang chọn 1 giá trị → chạm ô khác = chọn khoảng; đang là khoảng → chạm = chọn lại 1 giá trị
+        if (hi === lo && n !== lo && Math.abs(n - lo) <= 6) { draft.stay_days = Math.min(n, lo); draft.stay_max = Math.max(n, lo); }
+        else { draft.stay_days = n; delete draft.stay_max; }
+        syncForm(); haptic();
+      };
+      box.appendChild(c);
+    });
+  }
+  const n = reqOf(draft);
+  $("stayNote").innerHTML = !rt ? "" : isEx
+    ? "Google tự chọn ngày đi/về rẻ nhất cho từng nơi (cuối tuần ≈ 2–4 ngày)."
+    : (hi > lo
+        ? `Ở lại <b>${lo}–${hi} ngày</b>: bot thử từng số ngày, chọn rẻ nhất · ${n} lượt/ngày. Chạm 1 ô để bỏ khoảng.`
+        : `Ở lại <b>${lo} ngày</b>. Muốn linh hoạt? Chạm thêm ô khác để chọn khoảng (vd 3 rồi 4 = 3–4 ngày).`);
 }
 function syncForm() {
   syncTrip();
