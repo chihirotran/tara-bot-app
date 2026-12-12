@@ -92,7 +92,7 @@
     <div class="section-title"><span>Thêm mới</span></div>
     <div class="add-row">
       <button class="big-btn" data-new="explore">🌏 Đi đâu cũng được<small>Từ 1 sân bay, tìm nơi rẻ</small></button>
-      <button class="big-btn" data-new="route">🛫 Tuyến cụ thể<small>A → B vào ngày chọn</small></button>
+      <button class="big-btn" data-new="route">🛫 Tuyến cụ thể<small>A → B, tìm ngày rẻ nhất</small></button>
     </div>
 
     <div class="section-title"><span>Quota SerpAPI</span></div>
@@ -100,7 +100,7 @@
 
     <div class="card">
       <label class="toggle" style="margin:0"><input type="checkbox" id="scanAfter"> Quét ngay sau khi lưu (tốn lượt)</label>
-      <div class="note">Bot đọc thay đổi khoảng 30 phút/lần rồi trả lời xác nhận trong chat.</div>
+      <div class="note">Sau khi lưu, bot xác nhận ngay trong chat.</div>
     </div>
   </div>
 
@@ -137,7 +137,26 @@
       <div class="chips" id="priceChips" style="margin-top:8px"></div>
 
       <div id="dateFields">
-        <label class="f">Ngày bay <span class="note">(mỗi ngày = 1 lượt quét/ngày)</span></label>
+        <label class="f">Ngày bay</label>
+        <div class="seg" id="dateModeSeg">
+          <button data-mode="range">📆 Khoảng thời gian</button>
+          <button data-mode="dates">📌 Ngày cụ thể</button>
+        </div>
+
+        <div id="rangeFields">
+          <div class="note" style="margin:8px 2px">Bot tìm <b>ngày rẻ nhất + hãng bay</b> trong khoảng này · chỉ 1 lượt/ngày · tối đa 180 ngày</div>
+          <div class="chips" id="rangeChips"></div>
+          <label class="f">Hoặc chọn khoảng</label>
+          <div class="two" style="grid-template-columns:1fr auto 1fr">
+            <div><input type="date" id="rangeStart"></div>
+            <span style="align-self:center;color:var(--hint)">→</span>
+            <div><input type="date" id="rangeEnd"></div>
+          </div>
+          <div class="note" id="rangeInfo"></div>
+        </div>
+
+        <div id="specificDates">
+        <div class="note" style="margin:8px 2px">Quét đúng từng ngày đã chọn · mỗi ngày = 1 lượt/ngày</div>
         <div class="chips" id="quickDays"></div>
         <div class="row" style="margin-top:10px">
           <span>Các thứ 6 sắp tới</span>
@@ -146,6 +165,7 @@
         <label class="f">Ngày cụ thể</label>
         <div class="row"><input type="date" id="dateInput"><button class="btn ghost" id="addDate">Thêm</button></div>
         <div class="chips" id="dateChips" style="margin-top:8px"></div>
+        </div>
       </div>
 
       <div class="note" id="formErr" style="color:var(--danger)"></div>
@@ -177,6 +197,8 @@ const SCOPE = { domestic: "trong nước", international: "quốc tế", all: "m
 const THU = ["CN","T2","T3","T4","T5","T6","T7"];
 const PRICE_CHIPS = [500000, 800000, 1000000, 1500000, 2000000, 3000000, 5000000];
 const QUICK_DAYS = [7, 14, 21, 30, 45, 60];
+const RANGE_CHIPS = [30, 60, 90, 180];
+const MAX_RANGE = 180;
 
 // ── Đọc cấu hình từ #hash (bot nhét vào khi gửi nút) ────────────────
 function decodeHash() {
@@ -214,7 +236,10 @@ function watchDates(w) {
   }
   return [...out].sort();
 }
-const reqOf = w => w.type === "explore" ? 1 : watchDates(w).length;
+const reqOf = w => (w.type === "explore" || w.type === "range") ? 1 : watchDates(w).length;
+const dm = s => `${s.slice(8, 10)}/${s.slice(5, 7)}`;
+const rangeText = w => w.range_days ? `${w.range_days} ngày tới` : (w.range_start && w.range_end ? `${dm(w.range_start)} – ${dm(w.range_end)}` : "chưa chọn");
+const daysBetween = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 864e5);
 const fmtDay = s => { const d = new Date(s + "T12:00:00"); return `${THU[d.getDay()]} ${String(d.getDate()).padStart(2,"0")}/${String(d.getMonth()+1).padStart(2,"0")}`; };
 
 // ── Danh sách ────────────────────────────────────────────────────────
@@ -225,13 +250,14 @@ function renderList() {
   watches.forEach((w, i) => {
     const el = document.createElement("div");
     el.className = "card watch";
-    const isEx = w.type === "explore";
+    const isEx = w.type === "explore", isRange = w.type === "range";
     const title = isEx ? `${label(w.from)} → đi đâu cũng được` : `${label(w.from)} → ${label(w.to)}`;
     const meta = isEx
       ? `${SCOPE[w.scope] || "mọi nơi"}${w.max_stops === 0 ? " · bay thẳng" : ""} · tự tìm ngày rẻ`
+      : isRange ? `ngày rẻ nhất trong ${rangeText(w)}`
       : (watchDates(w).map(fmtDay).join(", ") || "<span class='warn'>chưa có ngày bay</span>");
     el.innerHTML = `
-      <div class="icon">${isEx ? "🌏" : "🛫"}</div>
+      <div class="icon">${isEx ? "🌏" : isRange ? "📆" : "🛫"}</div>
       <div class="body">
         <div class="route">${title}</div>
         <div class="meta"><span class="price">≤ ${fmt(w.max_price)}</span> · ${meta}</div>
@@ -280,6 +306,12 @@ PRICE_CHIPS.forEach(p => {
   c.onclick = () => { draft.max_price = p; syncForm(); haptic(); };
   $("priceChips").appendChild(c);
 });
+RANGE_CHIPS.forEach(n => {
+  const c = document.createElement("button");
+  c.className = "chip"; c.dataset.rd = n; c.textContent = `${n} ngày tới`;
+  c.onclick = () => { draft.range_days = n; delete draft.range_start; delete draft.range_end; syncForm(); haptic(); };
+  $("rangeChips").appendChild(c);
+});
 QUICK_DAYS.forEach(n => {
   const c = document.createElement("button");
   c.className = "chip"; c.dataset.n = n; c.textContent = `+${n} ngày`;
@@ -295,10 +327,10 @@ function openForm(i, type) {
   editIdx = i;
   draft = i >= 0 ? JSON.parse(JSON.stringify(watches[i]))
     : type === "explore" ? { type: "explore", from: "HAN", scope: "domestic", max_price: 1000000 }
-    : { from: "HAN", to: "SGN", max_price: 1000000, days_ahead: [14, 30] };
+    : { type: "range", from: "HAN", to: "SGN", max_price: 1000000, range_days: 60 };
   $("formTitle").textContent = i >= 0 ? "Sửa" : "Thêm mới";
   fillSelect($("from"), draft.from); fillSelect($("to"), draft.to || "SGN"); fillSelect($("exFrom"), draft.from);
-  $("dateInput").min = iso(addDays(today(), 1));
+  $("dateInput").min = $("rangeStart").min = $("rangeEnd").min = iso(addDays(today(), 1));
   $("formErr").textContent = "";
   $("listView").classList.add("hidden"); $("formView").classList.remove("hidden");
   window.scrollTo(0, 0); syncForm(); updateSaveButton();
@@ -310,12 +342,27 @@ function closeForm() {
 }
 function setType(t) {
   if (t === "explore") draft = { type: "explore", from: draft.from, scope: draft.scope || "domestic", max_price: draft.max_price };
-  else draft = { from: draft.from, to: draft.to || (draft.from === "SGN" ? "HAN" : "SGN"), max_price: draft.max_price, days_ahead: [14, 30] };
+  else draft = { type: "range", from: draft.from, to: draft.to || (draft.from === "SGN" ? "HAN" : "SGN"), max_price: draft.max_price, range_days: 60 };
   fillSelect($("from"), draft.from); fillSelect($("to"), draft.to || "SGN"); fillSelect($("exFrom"), draft.from);
   syncForm();
 }
+function setDateMode(m) {
+  const base = { from: draft.from, to: draft.to, max_price: draft.max_price };
+  draft = m === "range" ? { type: "range", ...base, range_days: 60 } : { ...base, days_ahead: [14, 30] };
+  syncForm();
+}
 function syncForm() {
-  const isEx = draft.type === "explore";
+  const isEx = draft.type === "explore", isRange = draft.type === "range";
+  document.querySelectorAll("#dateModeSeg button").forEach(b => b.classList.toggle("on", b.dataset.mode === (isRange ? "range" : "dates")));
+  $("rangeFields").classList.toggle("hidden", !isRange);
+  $("specificDates").classList.toggle("hidden", isRange);
+  document.querySelectorAll("#rangeChips .chip").forEach(c => c.classList.toggle("on", +c.dataset.rd === draft.range_days));
+  if (isRange) {
+    $("rangeStart").value = draft.range_start || "";
+    $("rangeEnd").value = draft.range_end || "";
+    $("rangeInfo").textContent = draft.range_days ? `Từ ngày mai đến ${fmtDay(iso(addDays(today(), draft.range_days)))} — tự lùi theo ngày`
+      : (draft.range_start && draft.range_end ? `${daysBetween(draft.range_start, draft.range_end) + 1} ngày` : "");
+  }
   document.querySelectorAll("#typeSeg button").forEach(b => b.classList.toggle("on", b.dataset.type === (isEx ? "explore" : "route")));
   $("routeFields").classList.toggle("hidden", isEx);
   $("dateFields").classList.toggle("hidden", isEx);
@@ -335,6 +382,17 @@ function syncForm() {
   });
 }
 document.querySelectorAll("#typeSeg button").forEach(b => b.onclick = () => { setType(b.dataset.type); haptic(); });
+document.querySelectorAll("#dateModeSeg button").forEach(b => b.onclick = () => { setDateMode(b.dataset.mode); haptic(); });
+const onRangeInput = () => {
+  delete draft.range_days;
+  draft.range_start = $("rangeStart").value; draft.range_end = $("rangeEnd").value;
+  if (draft.range_start && (!draft.range_end || draft.range_end < draft.range_start)) {
+    draft.range_end = iso(addDays(new Date(draft.range_start + "T12:00:00"), 30)); // gợi ý 30 ngày
+  }
+  syncForm();
+};
+$("rangeStart").onchange = onRangeInput;
+$("rangeEnd").onchange = onRangeInput;
 document.querySelectorAll("#scopeSeg button").forEach(b => b.onclick = () => { draft.scope = b.dataset.scope; syncForm(); haptic(); });
 $("direct").onchange = e => { if (e.target.checked) draft.max_stops = 0; else delete draft.max_stops; };
 $("from").onchange = e => draft.from = e.target.value;
@@ -361,7 +419,15 @@ tg?.BackButton?.onClick(() => draft ? closeForm() : tg.close());
 $("saveWatch").onclick = () => {
   const err = m => { $("formErr").textContent = m; tg?.HapticFeedback?.notificationOccurred?.("error"); };
   if (!draft.max_price || draft.max_price < 50000) return err("Nhập giá tối đa (≥ 50.000đ)");
-  if (draft.type !== "explore") {
+  if (draft.type === "range") {
+    if (draft.from === draft.to) return err("Điểm đi và điểm đến đang trùng nhau");
+    if (!draft.range_days) {
+      if (!draft.range_start || !draft.range_end) return err("Chọn ngày bắt đầu và kết thúc");
+      if (draft.range_end < draft.range_start) return err("Ngày kết thúc phải sau ngày bắt đầu");
+      const from = draft.range_start > iso(today()) ? draft.range_start : iso(today());
+      if (daysBetween(from, draft.range_end) > MAX_RANGE) return err(`Khoảng tối đa ${MAX_RANGE} ngày`);
+    }
+  } else if (draft.type !== "explore") {
     if (draft.from === draft.to) return err("Điểm đi và điểm đến đang trùng nhau");
     if (!watchDates(draft).length) return err("Chọn ít nhất 1 ngày bay");
     ["dates", "days_ahead"].forEach(k => { if (draft[k] && !draft[k].length) delete draft[k]; });
