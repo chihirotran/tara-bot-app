@@ -76,6 +76,9 @@
   .warn { color: var(--danger); }
   .hidden { display: none !important; }
   #fallbackSave { position: fixed; left: 12px; right: 12px; bottom: 12px; max-width: 536px; margin: 0 auto; }
+  .slot-add { display: grid; grid-template-columns: 1.2fr .8fr auto .8fr auto auto; gap: 6px; align-items: center; margin-top: 8px; }
+  .slot-add span { color: var(--hint); font-size: 13px; }
+  .slot-add input, .slot-add select { padding: 9px 8px; }
   .dirty-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); margin-left: 6px; }
 </style>
 </head>
@@ -164,6 +167,23 @@
             <div><input type="date" id="rangeEnd"></div>
           </div>
           <div class="note" id="rangeInfo"></div>
+
+          <label class="f">🕘 Giờ cất cánh chiều đi (không bắt buộc)</label>
+          <div class="chips" id="slotPresets"></div>
+          <div class="chips" id="slotChips" style="margin-top:8px"></div>
+          <div class="slot-add">
+            <select id="slotDay"></select>
+            <input type="number" id="slotFrom" min="0" max="23" value="20" aria-label="Từ giờ">
+            <span>h –</span>
+            <input type="number" id="slotTo" min="1" max="24" value="24" aria-label="Đến giờ">
+            <span>h</span>
+            <button class="btn ghost" id="addSlot">Thêm</button>
+          </div>
+          <div id="retDaysBox">
+            <label class="f">Ngày về (không bắt buộc)</label>
+            <div class="chips" id="retDays"></div>
+          </div>
+          <div class="note" id="slotNote"></div>
         </div>
 
         <div id="specificDates">
@@ -223,6 +243,19 @@ const rtText = w => !w.round_trip ? "" : w.type === "explore"
   : ` · ⇄ khứ hồi ${stayText(w)}`;
 const rtOf = d => d.round_trip ? { round_trip: true, stay_days: d.stay_days || 3, ...(d.stay_max ? { stay_max: d.stay_max } : {}) } : {};
 const MAX_RANGE = 180;
+// Ưu tiên giờ bay: depart_slots ["T6 20-24", "T7 0-12"], return_days ["T3"]
+const WEEKDAYS = ["T2","T3","T4","T5","T6","T7","CN"];
+const SLOT_PRESETS = [
+  ["🌙 Tối T6 + ☀️ sáng T7", ["T6 20-24", "T7 0-12"]],
+  ["☀️ Sáng T7", ["T7 0-12"]],
+  ["🌙 Tối T6", ["T6 18-24"]],
+];
+const slotText = w => {
+  const p = [];
+  if (w.depart_slots?.length) p.push("đi " + w.depart_slots.map(x => x.replace(/ (\d+)-(\d+)$/, " $1h–$2h")).join(", "));
+  if (w.return_days?.length) p.push("về " + w.return_days.join("/"));
+  return p.length ? ` · 🕘 ${p.join(" · ")}` : "";
+};
 
 // ── Đọc cấu hình bot gửi kèm nút ⚙️ ──────────────────────────────────
 // Bot đặt cấu hình ở ?c=... (Telegram tự chèn dữ liệu riêng vào #hash nên không dùng hash).
@@ -295,7 +328,7 @@ function renderList() {
     const title = isEx ? `${label(w.from)} → đi đâu cũng được` : `${label(w.from)} → ${label(w.to)}`;
     const meta = (isEx
       ? `${SCOPE[w.scope] || "mọi nơi"}${w.max_stops === 0 ? " · bay thẳng" : ""} · tự tìm ngày rẻ`
-      : isRange ? `ngày rẻ nhất trong ${rangeText(w)}`
+      : isRange ? `ngày rẻ nhất trong ${rangeText(w)}${slotText(w)}`
       : (watchDates(w).map(fmtDay).join(", ") || "<span class='warn'>chưa có ngày bay</span>")) + rtText(w);
     el.innerHTML = `
       <div class="icon">${isEx ? "🌏" : isRange ? "📆" : "🛫"}</div>
@@ -353,6 +386,50 @@ RANGE_CHIPS.forEach(n => {
   c.onclick = () => { draft.range_days = n; delete draft.range_start; delete draft.range_end; syncForm(); haptic(); };
   $("rangeChips").appendChild(c);
 });
+$("slotDay").innerHTML = WEEKDAYS.map(d => `<option value="${d}"${d === "T6" ? " selected" : ""}>${d}</option>`).join("");
+SLOT_PRESETS.forEach(([text, slots]) => {
+  const c = document.createElement("button");
+  c.className = "chip"; c.textContent = text; c.dataset.slots = slots.join("|");
+  c.onclick = () => { draft.depart_slots = [...slots]; syncForm(); haptic(); };
+  $("slotPresets").appendChild(c);
+});
+WEEKDAYS.forEach(d => {
+  const c = document.createElement("button");
+  c.className = "chip"; c.textContent = d; c.dataset.rd = d;
+  c.onclick = () => {
+    const s = new Set(draft.return_days || []);
+    s.has(d) ? s.delete(d) : s.add(d);
+    draft.return_days = WEEKDAYS.filter(x => s.has(x));
+    if (!draft.return_days.length) delete draft.return_days;
+    syncForm(); haptic();
+  };
+  $("retDays").appendChild(c);
+});
+$("addSlot").onclick = () => {
+  const a = parseInt($("slotFrom").value, 10), b = parseInt($("slotTo").value, 10);
+  if (!(a >= 0 && b <= 24 && a < b)) { $("formErr").textContent = "Khung giờ không hợp lệ (giờ bắt đầu < giờ kết thúc, tối đa 24)"; return; }
+  $("formErr").textContent = "";
+  const x = `${$("slotDay").value} ${a}-${b}`;
+  draft.depart_slots = [...new Set([...(draft.depart_slots || []), x])].slice(0, 7);
+  syncForm(); haptic();
+};
+function syncSlots() {
+  const slots = draft.depart_slots || [];
+  document.querySelectorAll("#slotPresets .chip").forEach(c => c.classList.toggle("on", c.dataset.slots === slots.join("|")));
+  const box = $("slotChips"); box.innerHTML = "";
+  slots.forEach(x => {
+    const c = document.createElement("button"); c.className = "chip on";
+    c.innerHTML = `${x.replace(/ (\d+)-(\d+)$/, " $1h–$2h")}<span class="x">✕</span>`;
+    c.onclick = () => { draft.depart_slots = slots.filter(y => y !== x); if (!draft.depart_slots.length) delete draft.depart_slots; syncForm(); };
+    box.appendChild(c);
+  });
+  $("retDaysBox").classList.toggle("hidden", !draft.round_trip);
+  document.querySelectorAll("#retDays .chip").forEach(c => c.classList.toggle("on", (draft.return_days || []).includes(c.dataset.rd)));
+  $("slotNote").innerHTML = slots.length || draft.return_days?.length
+    ? "Bot chỉ báo chuyến <b>cất cánh trong khung giờ</b> đã chọn" + (draft.return_days?.length ? " và <b>về đúng thứ</b> đã chọn" : "")
+      + ". Không tốn thêm lượt SerpAPI." + (draft.round_trip && slots.length ? " Nhớ chọn số ngày ở lại khớp (vd đi tối T6 hoặc sáng T7, về T3 → ở 3–4 ngày)." : "")
+    : "Bỏ trống = giờ nào, ngày nào cũng được.";
+}
 QUICK_DAYS.forEach(n => {
   const c = document.createElement("button");
   c.className = "chip"; c.dataset.n = n; c.textContent = `+${n} ngày`;
@@ -436,6 +513,7 @@ function syncForm() {
   $("specificDates").classList.toggle("hidden", isRange);
   document.querySelectorAll("#rangeChips .chip").forEach(c => c.classList.toggle("on", +c.dataset.rd === draft.range_days));
   if (isRange) {
+    syncSlots();
     $("rangeStart").value = draft.range_start || "";
     $("rangeEnd").value = draft.range_end || "";
     $("rangeInfo").textContent = draft.range_days ? `Từ ${draft.round_trip ? "ngày kia" : "ngày mai"} đến ${fmtDay(iso(addDays(today(), draft.range_days)))} — tự lùi theo ngày`
@@ -504,6 +582,7 @@ $("saveWatch").onclick = () => {
   if (!draft.max_price || draft.max_price < 50000) return err("Nhập giá tối đa (≥ 50.000đ)");
   if (draft.type === "range") {
     if (draft.from === draft.to) return err("Điểm đi và điểm đến đang trùng nhau");
+    if (!draft.round_trip) delete draft.return_days;
     if (!draft.range_days) {
       if (!draft.range_start || !draft.range_end) return err("Chọn ngày bắt đầu và kết thúc");
       if (draft.range_end < draft.range_start) return err("Ngày kết thúc phải sau ngày bắt đầu");
